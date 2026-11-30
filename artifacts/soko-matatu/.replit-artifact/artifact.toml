@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Soko Matatu"
+description = "A mobile-first shared cargo transport app for women traders in informal markets. Traders create bookings, join consolidated loads, track vetted drivers, and review fare and delivery status."
+version = "1.0.0"
+id = "artifacts/soko-matatu"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25055
+
+[services.development]
+run = "pnpm --filter @workspace/soko-matatu run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/soko-matatu", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/soko-matatu/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25055"
+BASE_PATH = "/"
