@@ -1,0 +1,1 @@
+- [Workspace manifest rewrites](workspace-manifest-rewrites.md) — after pnpm adds, verify workspace security settings and platform override keys were preserved.

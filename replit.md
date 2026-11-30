@@ -1,6 +1,6 @@
-# [Project name]
+# Soko Matatu
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Soko Matatu helps market traders coordinate shared cargo rides through an interactive landing-page simulator and a Twilio-ready WhatsApp booking backend.
 
 ## Run & Operate
 
@@ -10,6 +10,7 @@ _Replace the heading above with the project's name, and this line with one sente
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string
+- WhatsApp setup: see `artifacts/api-server/WHATSAPP.md`
 
 ## Stack
 
@@ -22,23 +23,31 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/soko-matatu/src/App.tsx` — landing page and local WhatsApp-style simulator
+- `artifacts/api-server/src/whatsapp/` — WhatsApp booking conversation and persistence logic
+- `artifacts/api-server/src/routes/whatsapp.ts` — signed Twilio webhook and dispatcher endpoints
+- `lib/db/src/schema/whatsapp.ts` — persistent conversations, inbound event IDs and bookings
+- `lib/api-spec/openapi.yaml` — API contract source
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- The public landing-page conversation remains a local demo and never sends a message.
+- Twilio replies are returned as signed-webhook TwiML; dispatcher confirmation is required before a booking is treated as confirmed.
+- Booking lookup is scoped to the sender's WhatsApp number; dispatcher operations require a separate secret.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Traders can explore the shared cargo flow in a browser-based simulator.
+- The Twilio backend can receive booking and tracking messages, store requests, and expose authenticated dispatcher status updates.
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Keep the “How it works” section as a simulator and build the Twilio bot backend separately.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Configure `TWILIO_WEBHOOK_URL` to the exact public webhook URL used in Twilio, or signature checks may fail behind a proxy.
+- Live WhatsApp handling requires `TWILIO_AUTH_TOKEN`, a public HTTPS callback, and a configured Twilio WhatsApp sender.
 
 ## Pointers
 

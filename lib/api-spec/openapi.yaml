@@ -10,6 +10,10 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: whatsapp
+    description: Twilio WhatsApp webhook and readiness operations
+  - name: dispatcher
+    description: Authenticated cargo booking operations for local dispatchers
 paths:
   /healthz:
     get:
@@ -24,7 +28,135 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /whatsapp/status:
+    get:
+      operationId: getWhatsAppSetupStatus
+      tags: [whatsapp]
+      summary: Check WhatsApp backend configuration
+      responses:
+        "200":
+          description: Readiness flags without secret values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WhatsAppSetupStatus"
+  /whatsapp/webhook:
+    post:
+      operationId: receiveWhatsAppMessage
+      tags: [whatsapp]
+      summary: Receive a signed Twilio WhatsApp message
+      description: Twilio posts form data; the backend validates the Twilio signature and responds with TwiML.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                MessageSid:
+                  type: string
+                From:
+                  type: string
+                  description: WhatsApp sender in whatsapp:+countrycode format
+                Body:
+                  type: string
+              required: [MessageSid, From, Body]
+      responses:
+        "200":
+          description: TwiML reply returned to Twilio
+          content:
+            application/xml:
+              schema:
+                type: string
+        "400":
+          description: Invalid message payload
+        "403":
+          description: Invalid Twilio signature
+        "503":
+          description: Webhook secret is not configured
+  /whatsapp/dispatch/bookings:
+    get:
+      operationId: listWhatsAppBookings
+      tags: [dispatcher]
+      summary: List recent booking requests
+      security:
+        - DispatcherKey: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/BookingStatus"
+      responses:
+        "200":
+          description: Recent bookings, up to 100
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WhatsAppBooking"
+                required: [bookings]
+        "401":
+          description: Missing or invalid dispatcher key
+        "503":
+          description: Dispatcher access is not configured
+  /whatsapp/dispatch/bookings/{bookingRef}/status:
+    patch:
+      operationId: updateWhatsAppBookingStatus
+      tags: [dispatcher]
+      summary: Advance a booking through dispatch
+      security:
+        - DispatcherKey: []
+      parameters:
+        - name: bookingRef
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^SM-[A-Z0-9]{8}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  $ref: "#/components/schemas/BookingStatus"
+              required: [status]
+      responses:
+        "200":
+          description: Booking status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookingRef:
+                    type: string
+                  status:
+                    $ref: "#/components/schemas/BookingStatus"
+                required: [bookingRef, status]
+        "400":
+          description: Invalid reference or status
+        "401":
+          description: Missing or invalid dispatcher key
+        "404":
+          description: Booking not found
+        "409":
+          description: Invalid status transition or concurrent update
+        "503":
+          description: Dispatcher access is not configured
 components:
+  securitySchemes:
+    DispatcherKey:
+      type: http
+      scheme: bearer
+      bearerFormat: API key
   schemas:
     HealthStatus:
       type: object
@@ -33,4 +165,58 @@ components:
           type: string
       required:
         - status
+    WhatsAppSetupStatus:
+      type: object
+      properties:
+        inboundWebhook:
+          type: string
+          enum: [ready, needs_setup]
+        webhookUrlOverride:
+          type: boolean
+        dispatcherApi:
+          type: string
+          enum: [ready, needs_setup]
+      required: [inboundWebhook, webhookUrlOverride, dispatcherApi]
+    BookingStatus:
+      type: string
+      enum:
+        - awaiting_dispatch
+        - confirmed
+        - pickup
+        - in_transit
+        - delivered
+        - cancelled
+    WhatsAppBooking:
+      type: object
+      properties:
+        bookingRef:
+          type: string
+        phone:
+          type: string
+        market:
+          type: string
+        destination:
+          type: string
+        goods:
+          type: string
+        quantity:
+          type: string
+        status:
+          $ref: "#/components/schemas/BookingStatus"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - bookingRef
+        - phone
+        - market
+        - destination
+        - goods
+        - quantity
+        - status
+        - createdAt
+        - updatedAt
 
