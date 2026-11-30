@@ -1,61 +1,256 @@
-import { useEffect, useMemo, useState, createContext, useContext, type ReactNode, type FormEvent } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ErrorBoundary } from '@/components/error-boundary';
-import { Toaster } from '@/components/ui/toaster';
-import { TooltipProvider } from '@/components/ui/tooltip';
-import NotFound from '@/pages/not-found';
-import { Link, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
-import { ArrowDownLeft, ArrowLeft, ArrowRight, Bell, Box, Check, CheckCircle2, ChevronDown, Clock3, CreditCard, Home, MapPin, Package, Plus, Search, ShieldCheck, Truck, UserRound, Wallet, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowRight, Check, ChevronRight, MapPin, MessageCircle, Package, RotateCcw, Send, ShieldCheck, Users } from 'lucide-react';
 
-type Status = 'matching' | 'confirmed' | 'pickup' | 'in transit' | 'delivered' | 'cancelled';
-type Booking = {id:string;originMarket:string;destination:string;cargoDescription:string;quantity:string;estimatedTotalFareKES:number;traderShareKES:number;status:Status;createdAt:string;pickupWindow:string;driverName:string;vehicleType:string;vehiclePlate:string;passengerTraderCount:number;paymentStatus:'pending'|'paid'};
-type SharedLoad = {id:string;originMarket:string;destination:string;departureTime:string;cargoCapacityKg:number;cargoUsedKg:number;traderShareKES:number;status:string};
-type Driver = {name:string;verified:boolean;vehicleType:string;vehiclePlate:string;phone:string};
-type Profile = {name:string;market:string;phone:string;safetyContact:string;preference:string};
-type Store = {bookings:Booking[];loads:SharedLoad[];payments:string[];profile:Profile;notice:string;setNotice:(s:string)=>void;addBooking:(b:Booking)=>void;joinLoad:(l:SharedLoad)=>void;advance:(id:string)=>void;pay:(id:string)=>void;saveProfile:(p:Profile)=>void};
-const demoDriver:Driver={name:'David Ochieng',verified:true,vehicleType:'Matatu · cargo carrier',vehiclePlate:'KBU 123Q',phone:'+254 712 345 678'};
-const initialBookings:Booking[]=[
- {id:'SM-7842',originMarket:'Wakulima Market',destination:'Nairobi CBD · Gikomba',cargoDescription:'Potatoes, onions & green bananas',quantity:'3 sacks · approx. 48 kg',estimatedTotalFareKES:600,traderShareKES:150,status:'in transit',createdAt:'Today, 9:18 AM',pickupWindow:'9:30–10:00 AM',driverName:demoDriver.name,vehicleType:demoDriver.vehicleType,vehiclePlate:demoDriver.vehiclePlate,passengerTraderCount:4,paymentStatus:'paid'},
- {id:'SM-7819',originMarket:'Wakulima Market',destination:'Westlands Market',cargoDescription:'Fresh tomatoes',quantity:'2 crates · approx. 24 kg',estimatedTotalFareKES:540,traderShareKES:180,status:'delivered',createdAt:'Yesterday, 7:42 AM',pickupWindow:'8:00–8:30 AM',driverName:'Peter Mwangi',vehicleType:'Probox · cargo carrier',vehiclePlate:'KDG 482M',passengerTraderCount:3,paymentStatus:'paid'},
- {id:'SM-7856',originMarket:'Wakulima Market',destination:'Eastleigh · 1st Avenue',cargoDescription:'Maize flour & dry beans',quantity:'4 bags · approx. 32 kg',estimatedTotalFareKES:720,traderShareKES:180,status:'matching',createdAt:'Today, 10:06 AM',pickupWindow:'11:30 AM–12:00 PM',driverName:'Driver assigned after matching',vehicleType:'Shared cargo vehicle',vehiclePlate:'Pending',passengerTraderCount:4,paymentStatus:'pending'},
+type Stage = 'welcome' | 'task' | 'market' | 'destination' | 'goods' | 'quantity' | 'matched' | 'joined' | 'tracking';
+type TrackStatus = 'pickup' | 'in-transit' | 'delivered';
+type ChatMessage = { from: 'bot' | 'trader'; text: string };
+type DemoState = {
+  stage: Stage;
+  messages: ChatMessage[];
+  market: string;
+  destination: string;
+  goods: string;
+  quantity: string;
+  bookingRef: string;
+  status: TrackStatus;
+};
+const STORAGE_KEY = 'soko-matatu-public-demo-v1';
+const initialState: DemoState = {
+  stage: 'welcome',
+  messages: [{ from: 'bot', text: 'Habari, trader. I help group market cargo going the same way, so you can share the fare and get back to your stall sooner.' }],
+  market: '',
+  destination: '',
+  goods: '',
+  quantity: '',
+  bookingRef: '',
+  status: 'pickup',
+};
+const marketOptions = ['Wakulima Market', 'Gikomba Market', 'Marikiti Market', 'Kongowea Market'];
+const destinationOptions = ['Nairobi CBD · Gikomba', 'Westlands Market', 'Eastleigh · 1st Avenue', 'Another destination'];
+const trackingSteps: { key: TrackStatus; label: string; copy: string }[] = [
+  { key: 'pickup', label: 'Pickup group', copy: 'Traders meet at the market dispatch point.' },
+  { key: 'in-transit', label: 'On the move', copy: 'The shared cargo is travelling to your destination.' },
+  { key: 'delivered', label: 'Delivered', copy: 'Goods are marked delivered in this local demo.' },
 ];
-const initialLoads:SharedLoad[]=[
- {id:'LOAD-204',originMarket:'Wakulima Market',destination:'Nairobi CBD · Gikomba',departureTime:'Today · 11:30 AM',cargoCapacityKg:180,cargoUsedKg:112,traderShareKES:150,status:'Open · 2 spaces'},
- {id:'LOAD-207',originMarket:'Wakulima Market',destination:'Westlands Market',departureTime:'Today · 12:15 PM',cargoCapacityKg:160,cargoUsedKg:76,traderShareKES:180,status:'Open · 3 spaces'},
- {id:'LOAD-211',originMarket:'Gikomba Market',destination:'Kasarani · Seasons',departureTime:'Today · 1:00 PM',cargoCapacityKg:200,cargoUsedKg:136,traderShareKES:200,status:'Open · 1 space'},
-];
-const defaults:Profile={name:'Amina Wanjiku',market:'Wakulima Market',phone:'+254 712 345 678',safetyContact:'Grace Wanjiku · +254 722 410 286',preference:'Daylight dispatch only'};
-const AppContext=createContext<Store|null>(null);
-const useStore=()=>{const value=useContext(AppContext);if(!value)throw new Error('App state unavailable');return value};
-const money=(n:number)=>`KES ${n.toLocaleString('en-KE')}`;
-function StatusBadge({status}:{status:Status|string}){const color=status==='delivered'?'':status==='cancelled'?'red':status==='matching'?'gray':'orange';return <span className={`badge ${color}`} data-testid={`status-booking-${status.replaceAll(' ','-')}`}>{status}</span>}
-function Brand(){return <Link href="/" className="brandmark" data-testid="link-home-brand"><span className="brand-symbol"><span></span><span></span></span><span><b>Soko Matatu</b><small>Shared cargo. Shared cost.</small></span></Link>}
-const navItems=[['/','Overview',Home],['/book','Book cargo',Plus],['/bookings','Bookings',Package],['/payments','Payments',Wallet],['/profile','My profile',UserRound]] as const;
-function Shell({children}:{children:ReactNode}){const [loc]=useLocation();const {profile}=useStore();return <div className="app-shell"><aside className="side-nav"><Brand/><div className="side-caption">TRADER SPACE</div><nav className="side-links">{navItems.map(([href,label,Icon])=><Link key={href} href={href} className={`nav-link ${loc===href?'active':''}`} data-testid={`link-nav-${label.toLowerCase().replaceAll(' ','-')}`}><Icon size={18}/>{label}{href==='/bookings'&&<span className="nav-count">03</span>}</Link>)}</nav><div className="sidebar-note"><ShieldCheck size={18}/><div><b>Move together, safely.</b><span>Shared trips are coordinated as a group.</span></div></div><Link href="/profile" className="side-user" data-testid="link-profile-sidebar"><div className="initial-avatar">AW</div><div><b>{profile.name}</b><small>{profile.market}</small></div><ChevronDown size={15}/></Link></aside><main className="main-area"><header className="topbar"><div className="top-title"><span className="top-kicker">SOKO MATATU <i>·</i> TRADER SPACE</span><span className="subtle">Goods home, together.</span></div><div className="top-actions"><span className="demo-pill"><span></span> Prototype mode</span><button className="icon-button" aria-label="Notifications" data-testid="button-notifications"><Bell size={18}/><i></i></button><div className="top-avatar">AW</div></div></header>{children}<nav className="mobile-nav">{navItems.map(([href,label,Icon])=><Link key={href} href={href} className={loc===href?'active':''} data-testid={`mobile-link-${label.toLowerCase().replaceAll(' ','-')}`}><Icon size={19}/><span>{label==='Overview'?'Home':label==='Book cargo'?'Book':label==='My profile'?'Profile':label}</span></Link>)}</nav></main></div>}
-function PageTitle({eyebrow,title,description,action}:{eyebrow:string;title:string;description:string;action?:ReactNode}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1 className="display">{title}</h1><p>{description}</p></div>{action&&<div className="title-action">{action}</div>}</div>}
-function AppProvider({children}:{children:ReactNode}){const [store,setStore]=useState(()=>{try{const raw=localStorage.getItem('soko-matatu-v1');if(raw){const s=JSON.parse(raw);return {bookings:s.bookings||initialBookings,loads:s.loads||initialLoads,payments:s.payments||[],profile:{...defaults,...s.profile}}}}catch{}return{bookings:initialBookings,loads:initialLoads,payments:[],profile:defaults}});const [notice,setNotice]=useState('');useEffect(()=>{localStorage.setItem('soko-matatu-v1',JSON.stringify(store))},[store]);useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(t)},[notice]);const value:Store={...store,notice,setNotice,addBooking:(b)=>setStore(s=>({...s,bookings:[b,...s.bookings]})),joinLoad:(l)=>setStore(s=>{const b:Booking={id:`SM-${Math.floor(7900+Math.random()*90)}`,originMarket:l.originMarket,destination:l.destination,cargoDescription:'Shared market cargo',quantity:'Cargo details to confirm at pickup',estimatedTotalFareKES:l.traderShareKES*4,traderShareKES:l.traderShareKES,status:'confirmed',createdAt:'Just now',pickupWindow:l.departureTime,driverName:'Assigned after dispatch confirmation',vehicleType:'Shared cargo vehicle',vehiclePlate:'Pending',passengerTraderCount:4,paymentStatus:'pending'};return{...s,bookings:[b,...s.bookings],loads:s.loads.map(x=>x.id===l.id?{...x,cargoUsedKg:Math.min(x.cargoCapacityKg,x.cargoUsedKg+24),status:'Joined · dispatch pending'}:x)}}),advance:(id)=>setStore(s=>({...s,bookings:s.bookings.map(b=>{if(b.id!==id)return b;const steps:Status[]=['matching','confirmed','pickup','in transit','delivered'];const i=steps.indexOf(b.status);return{...b,status:steps[Math.min(i+1,steps.length-1)]}})})),pay:(id)=>setStore(s=>({...s,payments:s.payments.includes(id)?s.payments:[...s.payments,id],bookings:s.bookings.map(b=>b.id===id?{...b,paymentStatus:'paid'}:b)})),saveProfile:(p)=>setStore(s=>({...s,profile:p}))};return <AppContext.Provider value={value}>{children}{notice&&<div role="status" className="toast-note" data-testid="status-toast">{notice}</div>}</AppContext.Provider>}
+function readSaved(): DemoState {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return { ...initialState, ...JSON.parse(saved) as Partial<DemoState> };
+  } catch { /* local demo can start fresh if storage is unavailable */ }
+  return initialState;
+}
+function App() {
+  const [demo, setDemo] = useState<DemoState>(readSaved);
+  const [draft, setDraft] = useState('');
+  const chatRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(demo)); } catch { /* storage is optional */ } }, [demo]);
+  useEffect(() => { if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight; }, [demo.messages, demo.stage]);
 
-function Home(){const {bookings,loads,profile}=useStore();const active=bookings.find(b=>!['delivered','cancelled'].includes(b.status));const done=bookings.filter(b=>b.status==='delivered').length;const spent=bookings.filter(b=>b.paymentStatus==='paid').reduce((n,b)=>n+b.traderShareKES,0);return <Shell><div className="page-wrap"><div className="welcome-row"><div><div className="eyebrow">TUESDAY, 24 JUNE 2025 <span className="eyebrow-dot"></span> {profile.market.toUpperCase()}</div><h1 className="display welcome-title">Habari, {profile.name.split(' ')[0]}.</h1><p className="welcome-copy">Your goods have a way home. Let's get them moving.</p></div><div className="today-chip"><span className="online-dot"></span> Market dispatch open</div></div>
-<section className="hero-panel dashboard-hero"><div className="hero-copy"><div className="hero-overline"><span className="hero-icon"><Package size={15}/></span> THE SMARTER WAY BACK</div><h2 className="display">A full load.<br/><em>One fair share.</em></h2><p>Join other traders heading your way. We coordinate the cargo, the pickup, and the vetted driver.</p><Link href="/book" className="btn btn-primary" data-testid="button-start-booking">Arrange a cargo trip <ArrowRight size={16}/></Link></div><div className="hero-illustration" aria-hidden="true"><div className="sun-disc"></div><div className="hill hill-one"></div><div className="hill hill-two"></div><div className="road-mark"></div><div className="mini-van"><div className="van-window"></div><div className="van-box"><Box size={23}/></div><b className="wheel wheel-a"></b><b className="wheel wheel-b"></b></div><span className="illustration-label">GOODS, GOING PLACES</span></div></section>
-<section className="metrics-grid"><div className="metric-card card"><div className="metric-label">Shared trips</div><div className="metric metric-big">{bookings.length.toString().padStart(2,'0')}<small> trips</small></div><span className="metric-foot"><ArrowDownLeft size={13}/> Your journey count</span></div><div className="metric-card card"><div className="metric-label">Saved on fares</div><div className="metric metric-big">{money(Math.max(0,done*420))}</div><span className="metric-foot green-foot"><CheckCircle2 size={13}/> Compared with solo hire</span></div><div className="metric-card card"><div className="metric-label">Paid through Soko</div><div className="metric metric-big">{money(spent)}</div><span className="metric-foot"><Wallet size={13}/> Prototype payment record</span></div></section>
-<div className="section-heading"><div><div className="eyebrow">ON THE MOVE</div><h2 className="display section-title">Your latest trip</h2></div><Link href="/bookings" className="text-link" data-testid="link-all-bookings">All bookings <ArrowRight size={15}/></Link></div>
-{active?<div className="card active-trip"><div className="trip-route"><div className="route-line"><div className="route-point"><span className="timeline-dot"></span><div><small>FROM MARKET</small><b>{active.originMarket}</b></div></div><div className="route-point"><span className="timeline-dot end-dot"></span><div><small>GOING TO</small><b>{active.destination}</b></div></div></div><div className="trip-details"><div className="trip-top"><StatusBadge status={active.status}/><span className="mono trip-ref">{active.id}</span></div><p className="cargo-line"><Package size={15}/>{active.cargoDescription} <span>·</span>{active.quantity}</p><div className="trip-bottom"><div><small>YOUR SHARE</small><strong>{money(active.traderShareKES)}</strong></div><div><small>PICKUP WINDOW</small><strong>{active.pickupWindow}</strong></div><Link href={`/tracking/${active.id}`} className="btn btn-dark" data-testid={`button-track-${active.id}`}>Track trip <ArrowRight size={15}/></Link></div></div></div>:<div className="empty-panel card"><Package size={24}/><b>No active trip yet</b><p>Start a cargo request or join a shared load.</p><Link href="/book" className="btn btn-primary" data-testid="button-empty-book">Book cargo</Link></div>}
-<div className="section-heading load-heading"><div><div className="eyebrow">MAKING SPACE FOR YOUR GOODS</div><h2 className="display section-title">Shared loads near you</h2></div><Link href="/bookings" className="text-link" data-testid="link-browse-loads">Browse loads <ArrowRight size={15}/></Link></div><div className="load-strip">{loads.slice(0,2).map((l,i)=><LoadCard key={l.id} load={l} compact={i===1}/>)}</div><p className="prototype-note"><ShieldCheck size={14}/> Rates, dispatch times and driver information are sample prototype data.</p></div></Shell>}
+  const addMessage = (from: ChatMessage['from'], text: string) => setDemo(current => ({ ...current, messages: [...current.messages, { from, text }] }));
+  const chooseTask = (task: 'create' | 'sample') => {
+    if (task === 'sample') {
+      setDemo(current => ({
+        ...current,
+        stage: 'tracking',
+        market: 'Wakulima Market',
+        destination: 'Nairobi CBD · Gikomba',
+        goods: 'Tomatoes and green bananas',
+        quantity: '2 crates · approx. 24 kg',
+        bookingRef: current.bookingRef || 'SM-7318',
+        status: 'pickup',
+        messages: [...current.messages, { from: 'trader', text: 'Show me how tracking works' }, { from: 'bot', text: 'Here is a sample journey. Move each step forward to see pickup, travel and delivery.' }],
+      }));
+      return;
+    }
+    setDemo(current => ({ ...current, stage: 'market', messages: [...current.messages, { from: 'trader', text: 'Create a shared cargo booking' }, { from: 'bot', text: 'Which market are your goods leaving from?' }] }));
+  };
+  const chooseMarket = (market: string) => setDemo(current => ({ ...current, market, stage: 'destination', messages: [...current.messages, { from: 'trader', text: market }, { from: 'bot', text: 'Where should the shared load take your goods?' }] }));
+  const chooseDestination = (destination: string) => {
+    setDemo(current => ({ ...current, destination, stage: 'goods', messages: [...current.messages, { from: 'trader', text: destination }, { from: 'bot', text: 'What goods are you carrying? A few words is enough.' }] }));
+  };
+  const submitText = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = draft.trim();
+    if (!value) return;
+    setDraft('');
+    setDemo(current => {
+      if (current.stage === 'destination') return { ...current, destination: value, stage: 'goods', messages: [...current.messages, { from: 'trader', text: value }, { from: 'bot', text: 'What goods are you carrying? A few words is enough.' }] };
+      if (current.stage === 'goods') return { ...current, goods: value, stage: 'quantity', messages: [...current.messages, { from: 'trader', text: value }, { from: 'bot', text: 'How much cargo do you have? Add bags, crates or an estimated weight.' }] };
+      if (current.stage === 'quantity') return { ...current, quantity: value, stage: 'matched', messages: [...current.messages, { from: 'trader', text: value }, { from: 'bot', text: 'There is a compatible load heading your way. Four traders can share this example fare.' }] };
+      return current;
+    });
+  };
+  const joinLoad = () => setDemo(current => ({
+    ...current,
+    stage: 'joined',
+    bookingRef: current.bookingRef || 'SM-7318',
+    status: 'pickup',
+    messages: [...current.messages, { from: 'trader', text: 'Join this shared load' }, { from: 'bot', text: 'You are on the sample booking list. Keep this reference handy; tracking is ready when you are.' }],
+  }));
+  const openTracking = () => setDemo(current => ({
+    ...current,
+    stage: 'tracking',
+    messages: [...current.messages, { from: 'trader', text: 'Open trip tracking' }, { from: 'bot', text: 'Your local trip preview starts at the pickup point. Advance each step below.' }],
+  }));
+  const advanceTrip = () => setDemo(current => {
+    const next: TrackStatus = current.status === 'pickup' ? 'in-transit' : current.status === 'in-transit' ? 'delivered' : 'delivered';
+    const line = next === 'in-transit' ? 'Pickup complete. Your shared cargo is now on the move.' : 'Delivered. Your goods have reached the destination in this demo.';
+    return { ...current, status: next, messages: [...current.messages, { from: 'bot', text: line }] };
+  });
+  const restart = () => { setDraft(''); setDemo({ ...initialState, messages: [{ from: 'bot', text: 'Habari, trader. I help group market cargo going the same way, so you can share the fare and get back to your stall sooner.' }] }); };
+  const inputLabel = demo.stage === 'destination' ? 'Type a destination' : demo.stage === 'goods' ? 'Describe your goods' : 'Quantity or estimated weight';
+  const inputPlaceholder = demo.stage === 'destination' ? 'For example, Gikomba, Nairobi CBD' : demo.stage === 'goods' ? 'For example, potatoes and onions' : 'For example, 3 sacks, about 48 kg';
+  const activeIndex = trackingSteps.findIndex(step => step.key === demo.status);
 
-function LoadCard({load,compact=false}:{load:SharedLoad;compact?:boolean}){const {joinLoad,setNotice}=useStore();const [joined,setJoined]=useState(load.status.startsWith('Joined'));return <article className={`card load-card ${compact?'compact-card':''}`} data-testid={`card-shared-load-${load.id}`}><div className="load-topline"><span className="load-category"><Truck size={15}/> SHARED CARGO</span><span className="badge">{load.status}</span></div><div className="load-destination">{load.destination}</div><div className="load-origin"><MapPin size={14}/>{load.originMarket}</div><div className="capacity"><div className="capacity-label"><span>CARGO SPACE USED</span><b>{load.cargoUsedKg} / {load.cargoCapacityKg} kg</b></div><div className="capacity-track"><i style={{width:`${Math.min(100,load.cargoUsedKg/load.cargoCapacityKg*100)}%`}}/></div></div><div className="load-foot"><div><small>YOUR SHARE</small><strong>{money(load.traderShareKES)}</strong></div><div className="departure"><Clock3 size={14}/>{load.departureTime}</div></div><button className={`btn ${joined?'btn-light':'btn-outline'} load-join`} disabled={joined||load.status.startsWith('Joined')} onClick={()=>{joinLoad(load);setJoined(true);setNotice('You joined the shared load. Dispatch is still a demo.')}} data-testid={`button-join-load-${load.id}`}>{joined||load.status.startsWith('Joined')?'Request joined':'Join this load'} {!joined&&!load.status.startsWith('Joined')&&<ArrowRight size={15}/>}</button></article>}
+  return <main className="landing">
+    <header className="site-header container">
+      <a className="wordmark" href="#top" data-testid="link-brand-home"><span className="logo-mark" aria-hidden="true" /><span>Soko Matatu</span></a>
+      <nav className="header-links" aria-label="Main navigation">
+        <a href="#how-it-works" data-testid="link-how-it-works">How it works</a>
+        <a href="#why-share" data-testid="link-why-share">Why share?</a>
+        <a href="#about" data-testid="link-about">Our approach</a>
+        <a className="header-cta" href="#how-it-works" data-testid="link-try-demo">Try the demo <ArrowRight size={14}/></a>
+      </nav>
+    </header>
+    <section className="hero" id="top">
+      <div className="container hero-grid">
+        <div className="hero-copy">
+          <div className="eyebrow eyebrow-light">A MARKET DISPATCHER THAT GETS IT</div>
+          <h1 className="display">Your goods.<br/><em>One fair ride.</em></h1>
+          <p>We bring women traders heading the same way together, so no one has to carry the whole fare alone—or wait at the market gate for hours.</p>
+          <div className="hero-actions">
+            <a href="#how-it-works" className="button button-orange" data-testid="button-hero-demo">Try the interactive demo <ArrowRight size={16}/></a>
+            <a href="#why-share" className="button-quiet" data-testid="link-hero-how"><span>See how sharing works</span><ArrowDown size={15}/></a>
+          </div>
+          <div className="hero-proof" data-testid="text-hero-proof"><span><i className="proof-dot"/> Made for market days</span><span><i className="proof-dot"/> Shared, not complicated</span><span><i className="proof-dot"/> Daylight-first trips</span></div>
+        </div>
+        <div className="hero-art" aria-label="Illustration of a shared cargo matatu on the road">
+          <span className="market-label">FROM MARKET GATE</span><div className="market-sun"/>
+          <div className="route-line-art"/><span className="route-pin"><MapPin size={18}/></span>
+          <div className="art-tag"><small>ONE LOAD, TOGETHER</small>Four traders. One route.</div>
+          <div className="hill hill-a"/><div className="hill hill-b"/><div className="road"/>
+          <div className="cargo-van"><div className="van-boxes"><i/><i/></div><span className="van-stripe">Soko Matatu</span><i className="van-window"/><b className="wheel wheel-a"/><b className="wheel wheel-b"/></div>
+        </div>
+      </div>
+    </section>
 
-function Book(){const {addBooking,setNotice,profile,loads}=useStore();const [,go]=useLocation();const [origin,setOrigin]=useState(profile.market);const [destination,setDestination]=useState('');const [cargo,setCargo]=useState('');const [quantity,setQuantity]=useState('');const [window,setWindow]=useState('11:30 AM – 12:00 PM');const [error,setError]=useState('');const [estimate,setEstimate]=useState(150);const submit=(e:FormEvent)=>{e.preventDefault();if(!destination||!cargo.trim()||!quantity.trim()){setError('Please complete destination, goods and quantity.');return}if(destination.length<3){setError('Enter a destination with at least 3 characters.');return}const b:Booking={id:`SM-${Math.floor(7900+Math.random()*90)}`,originMarket:origin,destination,cargoDescription:cargo.trim(),quantity:quantity.trim(),estimatedTotalFareKES:estimate*4,traderShareKES:estimate,status:'matching',createdAt:'Just now',pickupWindow:window,driverName:'Awaiting shared-load match',vehicleType:'Shared cargo vehicle',vehiclePlate:'Pending',passengerTraderCount:4,paymentStatus:'pending'};addBooking(b);setNotice('Cargo request saved. Matching is a prototype demonstration.');go(`/tracking/${b.id}`)};return <Shell><div className="page-wrap"><PageTitle eyebrow="MOVE YOUR GOODS" title="Book a shared trip" description="Tell us what you bought and where it needs to go. We’ll group compatible cargo together."/><div className="book-layout"><form className="card booking-form" onSubmit={submit} data-testid="form-create-booking"><div className="form-section-title"><span>01</span><div><b>Your route</b><small>Where are your goods coming from and going?</small></div></div><label className="label" htmlFor="origin">Pickup market</label><select id="origin" className="field" value={origin} onChange={e=>setOrigin(e.target.value)} data-testid="input-origin-market"><option>Wakulima Market</option><option>Gikomba Market</option><option>Marikiti Market</option><option>Kongowea Market</option><option>Other market</option></select><label className="label space-label" htmlFor="destination">Delivery destination</label><input id="destination" className="field" placeholder="e.g. Gikomba, Nairobi CBD" value={destination} onChange={e=>setDestination(e.target.value)} data-testid="input-destination"/><div className="form-divider"/><div className="form-section-title"><span>02</span><div><b>Your cargo</b><small>A little detail helps us fill the vehicle well.</small></div></div><label className="label" htmlFor="cargo">Goods description</label><input id="cargo" className="field" placeholder="e.g. Potatoes, onions and green bananas" value={cargo} onChange={e=>setCargo(e.target.value)} data-testid="input-cargo-description"/><label className="label space-label" htmlFor="quantity">Quantity / estimated weight</label><input id="quantity" className="field" placeholder="e.g. 3 sacks · approx. 48 kg" value={quantity} onChange={e=>setQuantity(e.target.value)} data-testid="input-cargo-quantity"/><div className="form-divider"/><div className="form-section-title"><span>03</span><div><b>Pickup preference</b><small>We only show daytime prototype windows.</small></div></div><label className="label" htmlFor="pickup-window">Preferred window</label><select id="pickup-window" className="field" value={window} onChange={e=>setWindow(e.target.value)} data-testid="input-pickup-window"><option>11:30 AM – 12:00 PM</option><option>12:00 PM – 12:30 PM</option><option>12:30 PM – 1:00 PM</option><option>1:00 PM – 1:30 PM</option></select>{error&&<div className="form-error" role="alert" data-testid="error-booking-form">{error}</div>}<button type="submit" className="btn btn-primary submit-booking" data-testid="button-submit-booking">Find my shared trip <ArrowRight size={17}/></button><p className="form-disclaimer"><ShieldCheck size={15}/> This is a prototype request only. No driver is dispatched.</p></form><aside className="book-aside"><div className="card fare-card"><div className="fare-head"><span className="fare-icon"><Wallet size={18}/></span><div><b>Illustrative fare share</b><small>Prototype estimate · no payment due</small></div></div><div className="fare-total"><strong>{money(estimate)}</strong><span>your share</span></div><div className="share-math"><div><span>Example vehicle fare</span><b>KES {estimate*4}</b></div><div><span>Traders sharing</span><b>4 traders</b></div><div className="math-result"><span>Each trader pays</span><b>{money(estimate)}</b></div></div><div className="fare-range"><span>Sample share</span><div>{[150,180,200,240].map(n=><button type="button" className={estimate===n?'selected':''} key={n} onClick={()=>setEstimate(n)} data-testid={`button-fare-${n}`}>{n}</button>)}</div></div></div><div className="safety-card"><div className="safety-icon"><ShieldCheck size={19}/></div><b>We move as a group.</b><p>Shared pickups are coordinated in daylight, with trader check-ins and a market dispatch point.</p><Link href="/profile" className="text-link" data-testid="link-safety-profile">Set safety contact <ArrowRight size={14}/></Link></div><div className="quick-loads"><div className="eyebrow">AVAILABLE NEARBY</div><b>{loads.length} shared loads currently listed</b><Link href="/bookings" data-testid="link-booking-loads">Browse and join a load <ArrowRight size={14}/></Link></div></aside></div></div></Shell>}
+    <section className="section story-section" id="why-share">
+      <div className="container story-grid">
+        <div className="story-copy">
+          <div className="story-number">01 / THE MARKET-DAY MATH</div>
+          <h2 className="display">A half-empty ride can take a <em>whole day's profit.</em></h2>
+          <p>You have your potatoes, onions and greens. The stall is waiting. But hiring a vehicle alone can cost the same whether it carries three sacks or a full load.</p>
+          <p>Soko Matatu is a friendly market dispatcher: we find other traders going your way and coordinate one shared cargo trip.</p>
+          <div className="story-quote">Less time finding a ride. More money kept for your business—and more time back at your stall.</div>
+        </div>
+        <div className="fare-scene" data-testid="panel-example-fare">
+          <div className="fare-scene-top"><span>ONE EVERYDAY EXAMPLE</span><span className="market-stamp">ILLUSTRATIVE FARE</span></div>
+          <div className="fare-compare">
+            <div className="fare-box fare-box-alone"><small>One trader hires alone</small><strong>KES 600</strong></div>
+            <div className="fare-box fare-box-shared"><small>Four traders share</small><strong>KES 150</strong></div>
+          </div>
+          <div className="fare-math"><span>KES 600 total fare ÷ 4 traders</span><b>KES 150 each</b></div>
+        </div>
+      </div>
+    </section>
+    <section className="benefits" id="about">
+      <div className="container">
+        <div className="section-heading">
+          <div className="eyebrow">BUILT AROUND THE WAY MARKETS WORK</div>
+          <h2 className="display">Good for the trader.<br/>Better for the whole route.</h2>
+          <p>Practical coordination can make a market day work better for everyone who depends on it.</p>
+        </div>
+        <div className="benefit-row">
+          <article className="benefit" data-testid="card-benefit-fare"><span className="benefit-num">01 / YOUR BUSINESS</span><h3>Keep more of your margin</h3><p>Share a vehicle fare with traders whose goods are heading in the same direction.</p></article>
+          <article className="benefit" data-testid="card-benefit-time"><span className="benefit-num">02 / YOUR TIME</span><h3>Get back to your stall sooner</h3><p>Spend less of the day searching for someone to share a ride with at the market gate.</p></article>
+          <article className="benefit" data-testid="card-benefit-driver"><span className="benefit-num">03 / YOUR ROUTE</span><h3>Give drivers a fuller load</h3><p>Coordinated cargo means fewer half-empty journeys and more predictable local work.</p></article>
+        </div>
+      </div>
+    </section>
 
-function Bookings(){const {bookings,loads,joinLoad,setNotice}=useStore();const [tab,setTab]=useState<'bookings'|'loads'>('bookings');const [query,setQuery]=useState('');const [filter,setFilter]=useState('all');const filtered=useMemo(()=>bookings.filter(b=>(filter==='all'||b.status===filter)&&`${b.id} ${b.destination} ${b.originMarket} ${b.cargoDescription}`.toLowerCase().includes(query.toLowerCase())),[bookings,filter,query]);return <Shell><div className="page-wrap"><PageTitle eyebrow="YOUR MOVEMENT HISTORY" title="Bookings & shared loads" description="Keep an eye on your requests or find a compatible trip heading your way."/><div className="tabs-row"><div className="tab-group"><button onClick={()=>setTab('bookings')} className={tab==='bookings'?'tab active':'tab'} data-testid="tab-bookings">My bookings <span>{bookings.length}</span></button><button onClick={()=>setTab('loads')} className={tab==='loads'?'tab active':'tab'} data-testid="tab-shared-loads">Shared loads <span>{loads.length}</span></button></div></div>{tab==='bookings'?<><div className="filter-bar"><div className="search-wrap"><Search size={17}/><input aria-label="Search bookings" placeholder="Search destination, goods or reference" value={query} onChange={e=>setQuery(e.target.value)} data-testid="input-search-bookings"/>{query&&<button onClick={()=>setQuery('')} aria-label="Clear search" data-testid="button-clear-search"><X size={14}/></button>}</div><select className="field filter-select" aria-label="Filter booking status" value={filter} onChange={e=>setFilter(e.target.value)} data-testid="select-booking-filter"><option value="all">All statuses</option>{['matching','confirmed','pickup','in transit','delivered','cancelled'].map(s=><option key={s} value={s}>{s}</option>)}</select></div><div className="booking-list">{filtered.map(b=><BookingRow key={b.id} booking={b}/>)}{filtered.length===0&&<div className="empty-panel card"><Search size={24}/><b>No bookings found</b><p>Try a different search or status filter.</p><button className="btn btn-light" onClick={()=>{setQuery('');setFilter('all')}} data-testid="button-reset-filters">Clear filters</button></div>}</div></>:<div className="load-grid">{loads.map(l=><LoadCard key={l.id} load={l}/>)}</div>}<p className="prototype-note"><ShieldCheck size={14}/> All booking status, driver and dispatch information shown here is local demo data.</p></div></Shell>}
-function BookingRow({booking:b}:{booking:Booking}){return <article className="card booking-row" data-testid={`card-booking-${b.id}`}><div className="booking-row-main"><div className="booking-icon"><Package size={18}/></div><div><div className="booking-route">{b.originMarket}<ArrowRight size={14}/><b>{b.destination}</b></div><p>{b.cargoDescription} <span>·</span> {b.quantity}</p><small className="mono">{b.id} <i>·</i> {b.createdAt}</small></div></div><div className="booking-row-side"><StatusBadge status={b.status}/><strong>{money(b.traderShareKES)}</strong><small>your share</small><Link href={`/tracking/${b.id}`} className="row-action" data-testid={`link-track-booking-${b.id}`}>Trip details <ArrowRight size={14}/></Link></div></article>}
+    <section className="how-section" id="how-it-works">
+      <div className="container how-grid">
+        <div className="how-intro">
+          <div className="eyebrow">02 / TRY IT FOR YOURSELF</div>
+          <h2 className="display">A booking, in a few simple steps.</h2>
+          <p>See how a market dispatcher could help find a compatible load. This is a local, on-page demo—not a live WhatsApp service.</p>
+          <div className="how-steps">
+            <div className="how-step"><span className="step-index">1</span><span>Tell us your market, destination and what you are carrying.</span></div>
+            <div className="how-step"><span className="step-index">2</span><span>See an example match and a clear fare split.</span></div>
+            <div className="how-step"><span className="step-index">3</span><span>Join the sample load, then follow the trip through delivery.</span></div>
+          </div>
+          <div className="demo-note" data-testid="text-demo-disclaimer"><ShieldCheck size={14}/> Interactive on-page demo. No messages are sent.</div>
+        </div>
+        <section className="chat-wrap" aria-label="Interactive Soko Matatu chat demo" data-testid="panel-interactive-chat">
+          <div className="chat-window">
+            <header className="chat-top">
+              <div className="chat-person"><span className="chat-avatar"><MessageCircle size={19}/></span><span><b>Soko Matatu</b><small>Local demo conversation</small></span></div>
+              <span className="chat-demo-tag">On-page demo</span>
+            </header>
+            <div className="chat-body" ref={chatRef} data-testid="list-chat-messages" aria-live="polite">
+              <div className="chat-date">A MARKET DAY · SAMPLE CHAT</div>
+              {demo.messages.map((message, index) => <div className={`bubble ${message.from === 'bot' ? 'bubble-bot' : 'bubble-user'}`} key={`${index}-${message.text}`} data-testid={`message-${message.from}-${index}`}>{message.text}<small>{message.from === 'bot' ? 'Soko Matatu demo' : 'You · demo'}</small></div>)}
+              {demo.stage === 'matched' && <div className="matched-card" data-testid="card-matched-load"><b>Compatible load found</b><p>{demo.market} to {demo.destination}<br/>{demo.goods} · {demo.quantity}</p><div className="matched-fare"><span><small>Example total fare · 4 traders</small><strong>KES 150</strong><small>Estimated share per trader</small></span><Users size={22}/></div></div>}
+              {demo.stage === 'joined' && <div className="booking-reference" data-testid="text-booking-reference"><small>YOUR SAMPLE BOOKING REFERENCE</small><strong>{demo.bookingRef}</strong></div>}
+              {demo.stage === 'tracking' && <div className="tracking-preview" data-testid="panel-trip-tracking">
+                <div className="tracking-head"><span>Trip tracking</span><span className="tracking-ref">{demo.bookingRef || 'SM-7318'}</span></div>
+                <div className="tracking-track">{trackingSteps.map((step, index) => <span key={step.key} style={{ display: 'contents' }}><span className={`tracking-node ${activeIndex >= index ? 'done' : ''}`} data-testid={`status-track-${step.key}`}>{activeIndex > index ? <Check size={10}/> : index + 1}</span>{index < trackingSteps.length - 1 && <i className={`tracking-rail ${activeIndex > index ? 'done' : ''}`}/>}</span>)}</div>
+                <div className="tracking-labels">{trackingSteps.map(step => <span key={step.key}>{step.label}</span>)}</div>
+                <p className="tracking-status" data-testid="text-tracking-status">{trackingSteps[activeIndex]?.copy}</p>
+              </div>}
+            </div>
+            <div className="chat-control">
+              {demo.stage === 'welcome' && <><p className="control-label">Choose what to explore</p><div className="choice-list"><button className="choice-button" onClick={() => setDemo(current => ({ ...current, stage: 'task', messages: [...current.messages, { from: 'bot', text: 'What would you like to do today?' }] }))} data-testid="button-chat-start">Start a market-day request <ChevronRight size={15}/></button><button className="choice-button" onClick={() => chooseTask('sample')} data-testid="button-chat-sample-track">See a sample trip track <ChevronRight size={15}/></button></div></>}
+              {demo.stage === 'task' && <><p className="control-label">Choose a task</p><div className="choice-list"><button className="choice-button" onClick={() => chooseTask('create')} data-testid="button-chat-create-booking">Create a shared cargo booking <Package size={15}/></button><button className="choice-button" onClick={() => chooseTask('sample')} data-testid="button-chat-open-sample">What happens after booking? <ArrowRight size={15}/></button></div></>}
+              {demo.stage === 'market' && <><p className="control-label">Choose your pickup market</p><div className="choice-list">{marketOptions.map(market => <button key={market} className="choice-button" onClick={() => chooseMarket(market)} data-testid={`button-market-${market.toLowerCase().replaceAll(' ','-')}`}>{market}<MapPin size={14}/></button>)}</div></>}
+              {demo.stage === 'destination' && !demo.destination && <><p className="control-label">Choose a common destination or type your own</p><div className="choice-list">{destinationOptions.slice(0,3).map(place => <button key={place} className="choice-button" onClick={() => chooseDestination(place)} data-testid={`button-destination-${place.toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{place}<ChevronRight size={14}/></button>)}</div><form className="chat-form" onSubmit={submitText} style={{ marginTop: 8 }}><input className="chat-input" aria-label="Type destination" placeholder="Or enter another destination" value={draft} onChange={event => setDraft(event.target.value)} data-testid="input-chat-destination"/><button className="chat-send" type="submit" aria-label="Submit destination" data-testid="button-submit-destination"><Send size={16}/></button></form></>}
+              {demo.stage === 'destination' && demo.destination && <><p className="control-label">Enter destination</p><form className="chat-form" onSubmit={submitText}><input className="chat-input" aria-label={inputLabel} placeholder={inputPlaceholder} value={draft} onChange={event => setDraft(event.target.value)} data-testid="input-chat-destination"/><button className="chat-send" type="submit" aria-label="Continue" data-testid="button-submit-chat"><Send size={16}/></button></form></>}
+              {(demo.stage === 'goods' || demo.stage === 'quantity') && <><p className="control-label">{inputLabel}</p><form className="chat-form" onSubmit={submitText}><input className="chat-input" aria-label={inputLabel} placeholder={inputPlaceholder} value={draft} onChange={event => setDraft(event.target.value)} data-testid={demo.stage === 'goods' ? 'input-chat-goods' : 'input-chat-quantity'}/><button className="chat-send" type="submit" aria-label="Continue" data-testid="button-submit-chat"><Send size={16}/></button></form></>}
+              {demo.stage === 'matched' && <div className="chat-buttons"><button className="chat-button-primary" onClick={joinLoad} data-testid="button-join-demo-load">Join this sample load <ArrowRight size={14}/></button><button className="chat-button-secondary" onClick={restart} data-testid="button-restart-from-match">Start over</button></div>}
+              {demo.stage === 'joined' && <div className="chat-buttons"><button className="chat-button-primary" onClick={openTracking} data-testid="button-open-demo-tracking">Open trip tracking <ArrowRight size={14}/></button><button className="chat-button-secondary" onClick={restart} data-testid="button-restart-after-join">Start over</button></div>}
+              {demo.stage === 'tracking' && <div className="chat-buttons">{demo.status !== 'delivered' ? <button className="chat-button-primary" onClick={advanceTrip} data-testid="button-advance-demo-trip">Advance to {demo.status === 'pickup' ? 'in transit' : 'delivered'} <ArrowRight size={14}/></button> : <div className="matched-card" data-testid="status-demo-delivered"><b>Trip complete</b><p>This journey was advanced locally. No vehicle was dispatched.</p></div>}<button className="chat-button-secondary" onClick={restart} data-testid="button-restart-from-tracking">Start a new demo booking</button></div>}
+              <div className="chat-footer"><span><ShieldCheck size={12}/> Demo data stays in this browser</span><button className="reset-chat" onClick={restart} data-testid="button-reset-conversation"><RotateCcw size={12}/> Reset conversation</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
 
-function Tracking({id}:{id?:string}){const {bookings,advance,setNotice}=useStore();const b=bookings.find(x=>x.id===id)||bookings[0];if(!b)return <Shell><div className="page-wrap"><div className="empty-panel card">No trip found.</div></div></Shell>;const steps:Status[]=['confirmed','pickup','in transit','delivered'];const stepIndex=b.status==='matching'?-1:b.status==='cancelled'?-1:steps.indexOf(b.status);const driver:Driver={name:b.driverName,verified:b.status!=='matching'&&b.vehiclePlate!=='Pending',vehicleType:b.vehicleType,vehiclePlate:b.vehiclePlate,phone:demoDriver.phone};return <Shell><div className="page-wrap"><Link href="/bookings" className="back-link" data-testid="link-back-bookings"><ArrowLeft size={16}/> Back to bookings</Link><PageTitle eyebrow={`TRIP ${b.id}`} title="Trip progress" description="A shared cargo journey, coordinated from market gate to stall." action={<StatusBadge status={b.status}/>}/><div className="tracking-layout"><div className="tracking-main"><div className="card progress-card"><div className="progress-map"><div className="map-grid"></div><div className="map-river"></div><div className="map-path"><i/><i/><i/><i/></div><div className="map-pin start-pin"><MapPin size={17}/></div><div className="map-pin end-pin"><MapPin size={17}/></div><div className="map-label label-origin">{b.originMarket}</div><div className="map-label label-dest">{b.destination}</div><div className="map-stamp"><span className="online-dot"></span> ROUTE PREVIEW</div></div><div className="progress-body"><div className="progress-head"><div><span className="eyebrow">SHARED CARGO ROUTE</span><h2 className="display">{b.originMarket} <ArrowRight size={19}/> {b.destination}</h2></div><div className="trip-cost"><small>YOUR SHARE</small><b>{money(b.traderShareKES)}</b></div></div><div className="stepper">{['Request received','Pickup group','On the move','Delivered'].map((label,i)=><div className={`step ${stepIndex>=i?'done':''} ${stepIndex===i?'current':''}`} key={label}><span>{stepIndex>i?<Check size={13}/>:i+1}</span><small>{label}</small></div>)}</div><p className="trip-status-copy"><span className="online-dot"/>{b.status==='in transit'?'The shared vehicle is on its way.':b.status==='delivered'?'Goods marked delivered in this demo.':b.status==='matching'?'We are grouping compatible cargo. Dispatch is not real.':`Trip status: ${b.status}. Demo progress only.`}</p></div></div><div className="card trip-info"><div className="info-cell"><div className="info-icon"><Package size={17}/></div><div><small>YOUR GOODS</small><b>{b.cargoDescription}</b><span>{b.quantity}</span></div></div><div className="info-cell"><div className="info-icon"><MapPin size={17}/></div><div><small>PICKUP WINDOW</small><b>{b.pickupWindow}</b><span>{b.originMarket} dispatch point</span></div></div><div className="info-cell"><div className="info-icon"><UsersIcon/></div><div><small>TRADERS SHARING</small><b>{b.passengerTraderCount} traders together</b><span>Vehicle fare {money(b.estimatedTotalFareKES)} · split equally</span></div></div></div></div><aside className="tracking-aside"><div className="card driver-card"><div className="driver-card-head"><span className="eyebrow">COORDINATED DRIVER</span><span className={`badge ${driver.verified?'':'gray'}`}>{driver.verified?<><ShieldCheck size={12}/> Demo verified</>:'Pending match'}</span></div><div className="driver-profile"><div className="driver-avatar">{driver.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</div><div><b>{driver.name}</b><small>{driver.vehicleType}</small></div></div><div className="vehicle-plate"><span>VEHICLE PLATE</span><b>{driver.vehiclePlate}</b></div><div className="driver-caution"><ShieldCheck size={16}/><span>Driver identity and contact are sample data. This prototype cannot call or message anyone.</span></div><div className="driver-actions"><button className="btn btn-outline" onClick={()=>setNotice('Calling is not available in this prototype.')} data-testid="button-call-driver">Call driver</button><button className="btn btn-light" onClick={()=>setNotice('SMS is not sent. Safety contact is for demo display only.')} data-testid="button-safety-contact">Safety contact</button></div></div><div className="card trip-next"><span className="eyebrow">DEMO CONTROL</span><b>Move the trip forward</b><p>Advance the local prototype status to explore each trip step.</p><button className="btn btn-dark" disabled={b.status==='delivered'||b.status==='cancelled'} onClick={()=>{advance(b.id);setNotice('Demo trip status advanced. No dispatch occurred.')}} data-testid="button-advance-trip">{b.status==='delivered'?'Trip completed':'Advance demo step'} <ArrowRight size={15}/></button></div><div className="prototype-note"><ShieldCheck size={15}/> No live location, calls or dispatch in this demo.</div></aside></div></div></Shell>}
-function UsersIcon(){return <span className="users-mini">4</span>}
-
-function Payments(){const {bookings,payments,pay,setNotice}=useStore();const unpaid=bookings.filter(b=>b.paymentStatus==='pending'&&!payments.includes(b.id));const paid=bookings.filter(b=>b.paymentStatus==='paid'||payments.includes(b.id));return <Shell><div className="page-wrap"><PageTitle eyebrow="YOUR SHARED TRIP COSTS" title="Payments" description="Review fare splits and explore the local payment confirmation demo."/><div className="payment-banner"><div className="payment-banner-icon"><CreditCard size={21}/></div><div><b>Prototype payment experience</b><p>No real money moves. Payment confirmations are stored only in this browser.</p></div><span className="badge orange">Demo only</span></div><div className="payment-overview"><div className="card payment-total"><div className="eyebrow">PAID IN THIS PROTOTYPE</div><strong className="display">{money(paid.reduce((s,b)=>s+b.traderShareKES,0))}</strong><span>{paid.length} shared {paid.length===1?'trip':'trips'} marked paid</span></div><div className="payment-savings"><div className="savings-orbit"><Wallet size={22}/></div><div><span className="eyebrow">WHY SHARE?</span><b>KES 600 vehicle fare<br/>÷ 4 traders = KES 150 each</b><small>One realistic demo fare split</small></div></div></div><div className="payment-section"><div className="section-heading"><div><div className="eyebrow">AWAITING CONFIRMATION</div><h2 className="display section-title">Pending shares</h2></div><span className="count-pill">{unpaid.length}</span></div>{unpaid.length?unpaid.map(b=><div className="card payment-row" key={b.id} data-testid={`payment-pending-${b.id}`}><div className="payment-row-icon"><Clock3 size={18}/></div><div className="payment-description"><b>{b.destination}</b><small>{b.id} · {b.cargoDescription}</small></div><div className="payment-amount"><strong>{money(b.traderShareKES)}</strong><small>your share</small></div><button className="btn btn-primary" onClick={()=>{pay(b.id);setNotice('Demo payment confirmed. No real payment was taken.')}} data-testid={`button-confirm-payment-${b.id}`}>Confirm demo payment <ArrowRight size={15}/></button></div>):<div className="empty-panel card"><CheckCircle2 size={24}/><b>All caught up</b><p>No pending trip shares to confirm.</p></div>}</div><div className="payment-section"><div className="section-heading"><div><div className="eyebrow">RECENT ACTIVITY</div><h2 className="display section-title">Payment history</h2></div><span className="count-pill">{paid.length}</span></div>{paid.length?paid.map(b=><div className="card payment-row history-row" key={b.id} data-testid={`payment-history-${b.id}`}><div className="payment-row-icon success-icon"><Check size={18}/></div><div className="payment-description"><b>{b.destination}</b><small>{b.id} · {b.createdAt}</small></div><div className="payment-amount"><strong>{money(b.traderShareKES)}</strong><small>your share</small></div><span className="badge">Confirmed · demo</span></div>):<div className="empty-panel card"><Wallet size={24}/><b>No payment history yet</b><p>Confirmed prototype payments will appear here.</p></div>}</div></div></Shell>}
-
-function Profile(){const {profile,saveProfile,setNotice}=useStore();const [form,setForm]=useState(profile);const [saved,setSaved]=useState(false);useEffect(()=>setForm(profile),[profile]);const update=(k:keyof Profile,v:string)=>{setForm(p=>({...p,[k]:v}));setSaved(false)};return <Shell><div className="page-wrap"><PageTitle eyebrow="YOUR TRADER DETAILS" title="My profile" description="Keep your market and safety preferences up to date."/><div className="profile-layout"><section className="card profile-card"><div className="profile-cover"><div className="profile-mark">SM</div><span className="badge">Trader profile</span></div><div className="profile-form"><div className="form-section-title"><span>01</span><div><b>Personal details</b><small>Used to coordinate a shared cargo request.</small></div></div><label className="label" htmlFor="profile-name">Full name</label><input className="field" id="profile-name" value={form.name} onChange={e=>update('name',e.target.value)} data-testid="input-profile-name"/><label className="label space-label" htmlFor="profile-market">Home market</label><select className="field" id="profile-market" value={form.market} onChange={e=>update('market',e.target.value)} data-testid="input-profile-market">{['Wakulima Market','Gikomba Market','Marikiti Market','Kongowea Market'].map(x=><option key={x}>{x}</option>)}</select><label className="label space-label" htmlFor="profile-phone">Phone number</label><input className="field" id="profile-phone" type="tel" value={form.phone} onChange={e=>update('phone',e.target.value)} data-testid="input-profile-phone"/><div className="form-divider"/><div className="form-section-title"><span>02</span><div><b>Safety & dispatch</b><small>Shared trips work best when your preferences are known.</small></div></div><label className="label" htmlFor="safety-contact">Trusted safety contact</label><input className="field" id="safety-contact" value={form.safetyContact} onChange={e=>update('safetyContact',e.target.value)} data-testid="input-safety-contact"/><label className="label space-label" htmlFor="preference">Dispatch preference</label><select className="field" id="preference" value={form.preference} onChange={e=>update('preference',e.target.value)} data-testid="input-dispatch-preference"><option>Daylight dispatch only</option><option>Pickup with market group</option><option>Call before pickup</option></select><button className="btn btn-primary save-profile" onClick={()=>{if(!form.name.trim()||!form.phone.trim()||!form.safetyContact.trim()){setNotice('Please complete your name, phone and safety contact.');return}saveProfile(form);setSaved(true);setNotice('Profile saved on this device.')}} data-testid="button-save-profile">{saved?<><Check size={16}/> Saved on this device</>:'Save profile'}</button></div></section><aside className="profile-aside"><div className="card trust-card"><div className="trust-icon"><ShieldCheck size={22}/></div><div className="eyebrow">OUR SHARED SAFETY PROMISE</div><h3 className="display">A group, not a gamble.</h3><p>Prototype trips are designed around a market pickup point, daylight coordination, and traders travelling together.</p><ul><li><CheckCircle2 size={16}/> Meet at a known market gate</li><li><CheckCircle2 size={16}/> Share the load and the route</li><li><CheckCircle2 size={16}/> Keep a trusted contact informed</li></ul><div className="trust-disclaimer">This is a local demo. No real driver is vetted, assigned, contacted or dispatched.</div></div><div className="profile-tip"><span className="tip-number">01</span><div><b>Your details stay here</b><p>Profile changes are saved in local browser storage for this prototype.</p></div></div></aside></div></div></Shell>}
-function Router(){return <Switch><Route path="/" component={Home}/><Route path="/book" component={Book}/><Route path="/bookings" component={Bookings}/><Route path="/tracking/:id">{params=><Tracking id={params.id}/>}</Route><Route path="/payments" component={Payments}/><Route path="/profile" component={Profile}/><Route component={NotFound}/></Switch>}
-const queryClient=new QueryClient();
-function App(){return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/,'')}><ErrorBoundary><AppProvider><Router/></AppProvider></ErrorBoundary></WouterRouter><Toaster/></TooltipProvider></QueryClientProvider>}
+    <section className="impact-section">
+      <div className="container impact-grid">
+        <div className="impact-copy">
+          <div className="eyebrow eyebrow-light">A BETTER KIND OF DISPATCH</div>
+          <h2 className="display">The market moves when we move together.</h2>
+          <p>Local dispatchers help traders find compatible cargo, coordinate a central pickup and bring drivers a fuller load. It is a practical way to make everyday market journeys work better.</p>
+          <div className="impact-list">
+            <div className="impact-item"><span className="impact-check"><Check size={14}/></span>Keep travel costs more manageable by sharing</div>
+            <div className="impact-item"><span className="impact-check"><Check size={14}/></span>Coordinate group pickups in daylight</div>
+            <div className="impact-item"><span className="impact-check"><Check size={14}/></span>Support local market dispatch work</div>
+          </div>
+        </div>
+        <div className="impact-stat" data-testid="panel-sample-split">
+          <span className="stat-label">SIMPLE, SHARED MATH</span>
+          <strong>KES 150</strong>
+          <p>Example estimate per trader when a KES 600 fare is shared equally by four traders.</p>
+          <div className="stat-rule"/>
+          <div className="stat-foot"><span>Total example fare</span><b>KES 600</b></div>
+          <div className="stat-foot" style={{ marginTop: 8 }}><span>Traders sharing</span><b>4</b></div>
+        </div>
+      </div>
+    </section>
+    <section className="closing">
+      <div className="container">
+        <div className="closing-panel">
+          <div className="closing-copy"><div className="eyebrow">READY WHEN YOU ARE</div><h2 className="display">Your next market trip can be a shared one.</h2><p>Explore the local demo and see each step for yourself.</p></div>
+          <a className="button button-orange closing-action" href="#how-it-works" data-testid="button-footer-demo">Try the demo <ArrowRight size={16}/></a>
+        </div>
+        <footer className="footer">
+          <div><a className="wordmark" href="#top" data-testid="link-footer-brand"><span className="logo-mark" aria-hidden="true"/><span>Soko Matatu</span></a><div className="footer-note">Shared cargo. Shared cost. More time at your stall.</div></div>
+          <div className="footer-links"><a href="#how-it-works" data-testid="link-footer-how">How it works</a><a href="#why-share" data-testid="link-footer-fares">Fare example</a><a href="#about" data-testid="link-footer-about">Our approach</a></div>
+          <span>Local demo only · No live dispatch</span>
+        </footer>
+      </div>
+    </section>
+  </main>;
+}
 export default App;
