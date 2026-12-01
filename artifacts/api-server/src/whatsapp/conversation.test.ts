@@ -5,21 +5,30 @@ import {
   transitionConversation,
 } from "./conversation";
 
-test("booking requests require a final confirmation", () => {
+test("Kiswahili booking requests require a final confirmation", () => {
   let state = initialConversation("whatsapp:+254700000001");
-  for (const answer of ["BOOK", "Wakulima Market", "Westlands", "Tomatoes", "3 crates"]) {
+  for (const answer of [
+    "BOOK",
+    "Soko la Wakulima",
+    "Westlands",
+    "Nyanya",
+    "makasha 3",
+  ]) {
     const result = transitionConversation(state, answer);
     state = result.state;
   }
 
   assert.equal(state.stage, "confirm");
-  assert.equal(state.market, "Wakulima Market");
+  assert.equal(state.market, "Soko la Wakulima");
   assert.equal(state.destination, "Westlands");
-  assert.deepEqual(transitionConversation(state, "not yet").intent, {
+  assert.deepEqual(transitionConversation(state, "bado").intent, {
     type: "reply",
-    text: "Reply CONFIRM to send this request to the dispatcher, or CANCEL to discard it.",
+    text: "Tuma THIBITISHA kulituma ombi kwa msafirishaji, au CANCEL kulifuta.",
   });
-  assert.equal(transitionConversation(state, "CONFIRM").intent.type, "create_booking");
+  assert.equal(
+    transitionConversation(state, "THIBITISHA").intent.type,
+    "create_booking",
+  );
 });
 
 test("numeric cargo amounts are not treated as menu commands mid-request", () => {
@@ -45,10 +54,21 @@ test("STOP blocks further requests until START", () => {
   assert.equal(optedOut.optedOut, true);
   const blocked = transitionConversation(optedOut, "BOOK").intent;
   assert.equal(blocked.type, "reply");
-  if (blocked.type === "reply") assert.match(blocked.text, /opted out/i);
+  if (blocked.type === "reply") assert.match(blocked.text, /Umejiondoa/);
   const optedBackIn = transitionConversation(optedOut, "START");
   assert.equal(optedBackIn.state.optedOut, false);
   assert.equal(optedBackIn.state.stage, "menu");
+});
+
+test("menu FAQs request an AI answer with a safe Kiswahili fallback", () => {
+  const result = transitionConversation(
+    initialConversation("whatsapp:+254700000001"),
+    "Mnafanya kazi vipi?",
+  );
+  assert.equal(result.intent.type, "ai_assist");
+  if (result.intent.type === "ai_assist") {
+    assert.match(result.intent.fallback, /Tuma 1/);
+  }
 });
 
 test("tracking accepts only a booking reference shape", () => {

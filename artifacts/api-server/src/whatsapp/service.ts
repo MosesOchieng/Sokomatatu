@@ -13,6 +13,7 @@ import {
   whatsappInboundEvents,
   type BookingStatus,
 } from "@workspace/db";
+import { generateSwahiliAnswer } from "./ai";
 import {
   initialConversation,
   transitionConversation,
@@ -31,12 +32,12 @@ const conversationStages = new Set<ConversationStage>([
 ]);
 
 const statusLabels: Record<BookingStatus, string> = {
-  awaiting_dispatch: "Received — a local dispatcher will review your route.",
-  confirmed: "A dispatcher confirmed your request. Follow their pickup instructions.",
-  pickup: "Pickup is ready. Meet at the agreed market dispatch point.",
-  in_transit: "Your shared cargo is marked in transit.",
-  delivered: "Your cargo is marked delivered. Thank you for riding together.",
-  cancelled: "This booking has been cancelled. Reply BOOK to make a new request.",
+  awaiting_dispatch: "Ombi limepokelewa; msafirishaji wa eneo lako atalihakiki.",
+  confirmed: "Msafirishaji amethibitisha ombi lako. Fuata maelekezo ya kuchukua mizigo.",
+  pickup: "Mizigo iko tayari kuchukuliwa. Kutana katika eneo mlilokubaliana sokoni.",
+  in_transit: "Mizigo yako imerekodiwa kuwa safarini.",
+  delivered: "Mizigo yako imewasilishwa. Asante kwa kusafiri pamoja.",
+  cancelled: "Ombi hili limefutwa. Tuma BOOK kuomba usafiri mwingine.",
 };
 
 function toConversationState(row: typeof whatsappConversations.$inferSelect): ConversationState {
@@ -58,7 +59,7 @@ export async function handleWhatsAppMessage(input: {
   phone: string;
   body: string;
 }): Promise<{ reply: string; duplicate: boolean }> {
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [claimedEvent] = await tx
       .insert(whatsappInboundEvents)
       .values({ messageSid: input.messageSid })
@@ -71,7 +72,7 @@ export async function handleWhatsAppMessage(input: {
         .from(whatsappInboundEvents)
         .where(eq(whatsappInboundEvents.messageSid, input.messageSid))
         .limit(1);
-      return { reply: existingEvent?.reply ?? "", duplicate: true };
+      return { reply: existingEvent?.reply ?? "", duplicate: true, askAi: false };
     }
 
     const [savedConversation] = await tx
@@ -84,6 +85,7 @@ export async function handleWhatsAppMessage(input: {
       : initialConversation(input.phone);
     const transition = transitionConversation(current, input.body);
     let response: string;
+    let askAi = false;
 
     if (transition.intent.type === "create_booking") {
       const [matchingRequests] = await tx
@@ -110,9 +112,9 @@ export async function handleWhatsAppMessage(input: {
       const matchingCount = Number(matchingRequests?.total ?? 0);
       const matchNote =
         matchingCount > 0
-          ? `There ${matchingCount === 1 ? "is" : "are"} ${matchingCount} other open request${matchingCount === 1 ? "" : "s"} for this route. A dispatcher will review whether the loads can be grouped.`
-          : "A dispatcher will check for other traders heading the same way.";
-      response = `Request received: ${bookingRef}.\nFrom: ${current.market}\nTo: ${current.destination}\n${matchNote}\n\nA dispatcher must confirm your vehicle and actual fare before you travel. No payment has been collected. Reply TRACK to check progress.`;
+          ? `Kuna maombi mengine ${matchingCount} ya njia hii. Msafirishaji atachunguza kama yanaweza kuunganishwa.`
+          : "Msafirishaji atachunguza kama kuna wafanyabiashara wengine wanaosafiri njia hiyo.";
+      response = `Tumepokea ombi lako: ${bookingRef}.\nKutoka: ${current.market}\nKwenda: ${current.destination}\n${matchNote}\n\nMsafirishaji lazima athibitishe gari na nauli halisi kabla ya safari. Hakuna malipo yaliyokusanywa. Tuma TRACK kufuatilia.`;
     } else if (transition.intent.type === "track_booking") {
       const [booking] = await tx
         .select({
@@ -129,7 +131,10 @@ export async function handleWhatsAppMessage(input: {
         .limit(1);
       response = booking
         ? `${booking.bookingRef}: ${statusLabels[booking.status]}`
-        : "I could not find that booking for this WhatsApp number. Check the reference, or reply BOOK to make a request.";
+        : "Sikupata ombi hilo kwa nambari hii ya WhatsApp. Hakiki nambari ya ombi, au tuma BOOK kuomba usafiri.";
+    } else if (transition.intent.type === "ai_assist") {
+      response = transition.intent.fallback;
+      askAi = true;
     } else {
       response = transition.intent.text;
     }
@@ -158,8 +163,22 @@ export async function handleWhatsAppMessage(input: {
       .set({ reply: response })
       .where(eq(whatsappInboundEvents.messageSid, input.messageSid));
 
-    return { reply: response, duplicate: false };
+    return { reply: response, duplicate: false, askAi };
   });
+
+  if (result.duplicate || !result.askAi) {
+    return { reply: result.reply, duplicate: result.duplicate };
+  }
+
+  const aiReply = await generateSwahiliAnswer({
+    question: input.body,
+    fallback: result.reply,
+  });
+  await db
+    .update(whatsappInboundEvents)
+    .set({ reply: aiReply })
+    .where(eq(whatsappInboundEvents.messageSid, input.messageSid));
+  return { reply: aiReply, duplicate: false };
 }
 
 export function dispatcherKeyIsValid(receivedValue: string | undefined): boolean {

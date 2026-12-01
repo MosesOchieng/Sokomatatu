@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowRight, Check, ChevronRight, MapPin, MessageCircle, Package, RotateCcw, Send, ShieldCheck, Users } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, ChevronRight, Copy, MapPin, MessageCircle, Package, RotateCcw, Send, ShieldCheck, Users } from 'lucide-react';
+import matatuPhoto from '@assets/pexels-m-zass-2150951548-31817861_1796045187881.jpg';
+import cargoPhoto from '@assets/pexels-orkhanshots-37712893_1796045187882.jpg';
 
 type Stage = 'welcome' | 'task' | 'market' | 'destination' | 'goods' | 'quantity' | 'matched' | 'joined' | 'tracking';
 type TrackStatus = 'pickup' | 'in-transit' | 'delivered';
@@ -42,6 +44,7 @@ function readSaved(): DemoState {
 function App() {
   const [demo, setDemo] = useState<DemoState>(readSaved);
   const [draft, setDraft] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(demo)); } catch { /* storage is optional */ } }, [demo]);
   useEffect(() => { if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight; }, [demo.messages, demo.stage]);
@@ -101,6 +104,20 @@ function App() {
   const inputLabel = demo.stage === 'destination' ? 'Type a destination' : demo.stage === 'goods' ? 'Describe your goods' : 'Quantity or estimated weight';
   const inputPlaceholder = demo.stage === 'destination' ? 'For example, Gikomba, Nairobi CBD' : demo.stage === 'goods' ? 'For example, potatoes and onions' : 'For example, 3 sacks, about 48 kg';
   const activeIndex = trackingSteps.findIndex(step => step.key === demo.status);
+  const sharePage = async () => {
+    const shareData = { title: 'Soko Matatu', text: 'Shared cargo transport for women traders in Kenyan markets.', url: window.location.href };
+    try {
+      if (navigator.share) await navigator.share(shareData);
+      else {
+        await navigator.clipboard.writeText(window.location.href);
+        setShareMessage('Page link copied');
+        window.setTimeout(() => setShareMessage(''), 2400);
+      }
+    } catch {
+      setShareMessage('Sharing is not available in this browser');
+      window.setTimeout(() => setShareMessage(''), 2400);
+    }
+  };
 
   return <main className="landing">
     <header className="site-header container">
@@ -124,12 +141,10 @@ function App() {
           </div>
           <div className="hero-proof" data-testid="text-hero-proof"><span><i className="proof-dot"/> Made for market days</span><span><i className="proof-dot"/> Shared, not complicated</span><span><i className="proof-dot"/> Daylight-first trips</span></div>
         </div>
-        <div className="hero-art" aria-label="Illustration of a shared cargo matatu on the road">
-          <span className="market-label">FROM MARKET GATE</span><div className="market-sun"/>
-          <div className="route-line-art"/><span className="route-pin"><MapPin size={18}/></span>
-          <div className="art-tag"><small>ONE LOAD, TOGETHER</small>Four traders. One route.</div>
-          <div className="hill hill-a"/><div className="hill hill-b"/><div className="road"/>
-          <div className="cargo-van"><div className="van-boxes"><i/><i/></div><span className="van-stripe">Soko Matatu</span><i className="van-window"/><b className="wheel wheel-a"/><b className="wheel wheel-b"/></div>
+        <div className="hero-art">
+          <img className="hero-photo" src={matatuPhoto} alt="A yellow three-wheeler taxi carries passengers and woven market baskets on its roof." />
+          <span className="photo-caption"><span className="caption-kicker">A familiar sight on the way home</span>Market journeys, made together.</span>
+          <span className="photo-index">01 <i/> SHARED ROUTES</span>
         </div>
       </div>
     </section>
@@ -164,6 +179,20 @@ function App() {
           <article className="benefit" data-testid="card-benefit-fare"><span className="benefit-num">01 / YOUR BUSINESS</span><h3>Keep more of your margin</h3><p>Share a vehicle fare with traders whose goods are heading in the same direction.</p></article>
           <article className="benefit" data-testid="card-benefit-time"><span className="benefit-num">02 / YOUR TIME</span><h3>Get back to your stall sooner</h3><p>Spend less of the day searching for someone to share a ride with at the market gate.</p></article>
           <article className="benefit" data-testid="card-benefit-driver"><span className="benefit-num">03 / YOUR ROUTE</span><h3>Give drivers a fuller load</h3><p>Coordinated cargo means fewer half-empty journeys and more predictable local work.</p></article>
+        </div>
+      </div>
+    </section>
+    <section className="route-story" aria-labelledby="route-story-title">
+      <div className="container route-story-grid">
+        <figure className="route-photo">
+          <img src={cargoPhoto} alt="A small cargo truck loaded high with fresh green bananas, illustrating the kind of market goods a shared trip can carry." />
+          <figcaption><span>MARKET GOODS, ON THE MOVE</span><span>Every load has a story.</span></figcaption>
+        </figure>
+        <div className="route-story-copy">
+          <div className="eyebrow">FROM STALL TO DESTINATION</div>
+          <h2 className="display" id="route-story-title">A fuller vehicle starts with a simple conversation.</h2>
+          <p>When traders are heading in the same direction, their goods can travel together. Soko Matatu is designed around that everyday market-day reality: local coordination, clear pickup plans and a fare split everyone can understand.</p>
+          <a className="text-link" href="#how-it-works">See the steps in the demo <ArrowRight size={15}/></a>
         </div>
       </div>
     </section>
@@ -245,9 +274,26 @@ function App() {
           <a className="button button-orange closing-action" href="#how-it-works" data-testid="button-footer-demo">Try the demo <ArrowRight size={16}/></a>
         </div>
         <footer className="footer">
-          <div><a className="wordmark" href="#top" data-testid="link-footer-brand"><span className="logo-mark" aria-hidden="true"/><span>Soko Matatu</span></a><div className="footer-note">Shared cargo. Shared cost. More time at your stall.</div></div>
-          <div className="footer-links"><a href="#how-it-works" data-testid="link-footer-how">How it works</a><a href="#why-share" data-testid="link-footer-fares">Fare example</a><a href="#about" data-testid="link-footer-about">Our approach</a></div>
-          <span>Local demo only · No live dispatch</span>
+          <div className="footer-main">
+            <div className="footer-brand">
+              <a className="wordmark" href="#top" data-testid="link-footer-brand"><span className="logo-mark" aria-hidden="true"/><span>Soko Matatu</span></a>
+              <p>Shared cargo. Shared cost.<br/>More time back at your stall.</p>
+              <button className="footer-share" type="button" onClick={sharePage} aria-label="Share Soko Matatu"><Copy size={15}/><span>Share this page</span></button>
+              <span className="share-feedback" role="status" aria-live="polite">{shareMessage}</span>
+            </div>
+            <div className="footer-column">
+              <span className="footer-label">EXPLORE</span>
+              <a href="#how-it-works" data-testid="link-footer-how">How it works</a>
+              <a href="#why-share" data-testid="link-footer-fares">Fare example</a>
+              <a href="#about" data-testid="link-footer-about">Our approach</a>
+            </div>
+            <div className="footer-column footer-trust">
+              <span className="footer-label">WHAT THIS IS</span>
+              <p>A concept for shared cargo transport connecting women traders in Kenyan informal markets.</p>
+              <span className="footer-disclosure"><ShieldCheck size={15}/> Interactive page demo only. No live messages or dispatch.</span>
+            </div>
+          </div>
+          <div className="footer-bottom"><span>© Soko Matatu · Built around the way markets work.</span><a href="#top">Back to top <ArrowDown size={13}/></a></div>
         </footer>
       </div>
     </section>

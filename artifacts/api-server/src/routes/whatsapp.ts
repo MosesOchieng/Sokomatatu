@@ -8,6 +8,15 @@ import {
   listBookings,
   updateBookingStatus,
 } from "../whatsapp/service";
+import {
+  canSendWhatsAppMessages,
+  isSupportedVoiceContentType,
+  isTrustedTwilioMediaUrl,
+} from "../whatsapp/twilio-voice";
+import {
+  enqueueWhatsAppVoiceJob,
+  VOICE_ACKNOWLEDGEMENT,
+} from "../whatsapp/voice-jobs";
 
 const router: IRouter = Router();
 
@@ -40,8 +49,12 @@ function requireDispatcher(req: Request, res: Response, next: () => void) {
 }
 
 router.get("/whatsapp/status", (_req, res) => {
+  const groqReady = Boolean(process.env.GROQ_API_KEY);
   res.json({
     inboundWebhook: process.env.TWILIO_AUTH_TOKEN ? "ready" : "needs_setup",
+    aiReplies: groqReady ? "ready" : "needs_setup",
+    voiceNotes:
+      groqReady && canSendWhatsAppMessages() ? "ready" : "needs_setup",
     webhookUrlOverride: Boolean(process.env.TWILIO_WEBHOOK_URL),
     dispatcherApi: process.env.SOKO_DISPATCHER_API_KEY
       ? "ready"
@@ -72,13 +85,52 @@ router.post("/whatsapp/webhook", async (req, res) => {
     typeof req.body?.MessageSid === "string" ? req.body.MessageSid : "";
   const phone = typeof req.body?.From === "string" ? req.body.From : "";
   const body = typeof req.body?.Body === "string" ? req.body.Body : "";
+  const sender = typeof req.body?.To === "string" ? req.body.To : "";
+  const mediaCount =
+    typeof req.body?.NumMedia === "string"
+      ? Number.parseInt(req.body.NumMedia, 10)
+      : 0;
   if (
     !/^SM[A-Za-z0-9]{32}$/.test(messageSid) ||
     !/^whatsapp:\+[1-9]\d{7,14}$/.test(phone) ||
-    body.trim().length === 0 ||
     body.length > 1800
   ) {
     res.status(400).json({ error: "Invalid WhatsApp message payload." });
+    return;
+  }
+
+  if (body.trim().length === 0 && mediaCount > 0) {
+    const mediaUrl =
+      typeof req.body?.MediaUrl0 === "string" ? req.body.MediaUrl0 : "";
+    const mediaContentType =
+      typeof req.body?.MediaContentType0 === "string"
+        ? req.body.MediaContentType0
+        : "";
+    if (
+      !/^whatsapp:\+[1-9]\d{7,14}$/.test(sender) ||
+      !isSupportedVoiceContentType(mediaContentType) ||
+      !isTrustedTwilioMediaUrl(mediaUrl, messageSid)
+    ) {
+      sendTwiml(
+        res,
+        "Kwa sasa ninaweza kuchambua ujumbe wa sauti wa WhatsApp pekee. Tafadhali tuma sauti au ujumbe wa maandishi.",
+      );
+      return;
+    }
+
+    await enqueueWhatsAppVoiceJob({
+      messageSid,
+      phone,
+      fromNumber: sender,
+      mediaUrl,
+      mediaContentType,
+    });
+    sendTwiml(res, VOICE_ACKNOWLEDGEMENT);
+    return;
+  }
+
+  if (body.trim().length === 0) {
+    res.status(400).json({ error: "A text message or audio note is required." });
     return;
   }
 

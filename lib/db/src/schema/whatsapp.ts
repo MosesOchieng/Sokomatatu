@@ -7,6 +7,8 @@ import {
   timestamp,
   varchar,
 } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod/v4";
 
 export const whatsappConversations = pgTable("whatsapp_conversations", {
   phone: varchar("phone", { length: 40 }).primaryKey(),
@@ -62,6 +64,49 @@ export const whatsappInboundEvents = pgTable("whatsapp_inbound_events", {
     .notNull()
     .defaultNow(),
 });
+
+export const whatsappVoiceJobs = pgTable(
+  "whatsapp_voice_jobs",
+  {
+    messageSid: varchar("message_sid", { length: 64 }).primaryKey(),
+    phone: varchar("phone", { length: 40 }).notNull(),
+    fromNumber: varchar("from_number", { length: 40 }).notNull(),
+    mediaUrl: text("media_url").notNull(),
+    mediaContentType: varchar("media_content_type", { length: 120 }).notNull(),
+    status: varchar("status", { length: 20 })
+      .$type<WhatsAppVoiceJobStatus>()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("whatsapp_voice_jobs_status_created_idx").on(
+      table.status,
+      table.createdAt,
+    ),
+  ],
+);
+
+export const insertWhatsAppVoiceJobSchema = createInsertSchema(
+  whatsappVoiceJobs,
+).omit({ createdAt: true, updatedAt: true });
+export type InsertWhatsAppVoiceJob = z.infer<
+  typeof insertWhatsAppVoiceJobSchema
+>;
+export type WhatsAppVoiceJob = typeof whatsappVoiceJobs.$inferSelect;
+
+export type WhatsAppVoiceJobStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed";
 
 export type BookingStatus =
   | "awaiting_dispatch"
